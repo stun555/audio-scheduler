@@ -1,0 +1,1473 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="定时播放" />
+  <meta name="theme-color" content="#000000" />
+  <title>定时音频播放器</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      background: #000;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      min-height: 100dvh;
+      display: flex;
+      overflow: hidden;
+    }
+
+    /* ─── 左侧主区域 ─── */
+    #main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: margin-right 0.35s cubic-bezier(.4,0,.2,1);
+    }
+
+    #main.panel-open { margin-right: 280px; }
+
+    /* 顶部标题栏 */
+    #topbar {
+      padding: 52px 20px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 0.5px solid #222;
+    }
+    #topbar h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.3px; }
+    #topbar .subtitle { font-size: 12px; color: #666; margin-top: 2px; }
+
+    /* 定时列表 */
+    #schedule-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      -webkit-overflow-scrolling: touch;
+    }
+    #schedule-list::-webkit-scrollbar { display: none; }
+
+    .empty-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 60vh;
+      gap: 12px;
+      color: #333;
+    }
+    .empty-icon {
+      width: 64px; height: 64px;
+      border: 1.5px solid #222;
+      border-radius: 16px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 28px;
+    }
+    .empty-state p { font-size: 14px; }
+
+    /* 定时卡片 */
+    .schedule-card {
+      background: #111;
+      border: 0.5px solid #222;
+      border-radius: 16px;
+      padding: 16px 18px;
+      margin-bottom: 12px;
+      position: relative;
+      overflow: hidden;
+    }
+    .schedule-card.active { border-color: #3a3aff; }
+    .schedule-card.playing { border-color: #00c774; }
+
+    .card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .card-time { font-size: 36px; font-weight: 300; letter-spacing: -1px; line-height: 1; }
+    .card-ampm { font-size: 14px; color: #888; margin-left: 4px; }
+
+    .toggle-switch {
+      position: relative;
+      width: 48px; height: 28px;
+      flex-shrink: 0;
+    }
+    .toggle-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+    .toggle-track {
+      position: absolute; inset: 0;
+      background: #333;
+      border-radius: 14px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .toggle-thumb {
+      position: absolute;
+      width: 22px; height: 22px;
+      background: #fff;
+      border-radius: 50%;
+      top: 3px; left: 3px;
+      transition: transform 0.2s;
+      pointer-events: none;
+    }
+    .toggle-switch input:checked + .toggle-track { background: #3a3aff; }
+    .toggle-switch input:checked + .toggle-track + .toggle-thumb { transform: translateX(20px); }
+
+    .card-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .card-name { font-size: 14px; color: #ccc; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .card-repeat { font-size: 11px; color: #555; background: #1a1a1a; border-radius: 6px; padding: 2px 8px; }
+
+    .card-days {
+      display: flex; gap: 4px; margin-top: 10px;
+    }
+    .day-dot {
+      width: 26px; height: 26px;
+      border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 11px;
+      background: #1a1a1a;
+      color: #444;
+    }
+    .day-dot.on { background: #3a3aff; color: #fff; }
+
+    .card-status {
+      position: absolute;
+      bottom: 0; left: 0; right: 0;
+      height: 2px;
+      background: transparent;
+    }
+    .schedule-card.playing .card-status {
+      background: #00c774;
+    }
+
+    /* 播放波形动画 */
+    .playing-badge {
+      display: none;
+      align-items: center; gap: 3px;
+      font-size: 11px; color: #00c774;
+    }
+    .schedule-card.playing .playing-badge { display: flex; }
+    .wave-bar {
+      width: 3px; height: 12px;
+      background: #00c774;
+      border-radius: 1.5px;
+      animation: wave 0.8s ease-in-out infinite;
+    }
+    .wave-bar:nth-child(2) { animation-delay: 0.15s; }
+    .wave-bar:nth-child(3) { animation-delay: 0.3s; }
+    @keyframes wave { 0%,100%{transform:scaleY(0.4)} 50%{transform:scaleY(1)} }
+
+    .card-actions {
+      position: absolute;
+      top: 12px; right: 12px;
+      display: flex; gap: 6px;
+      z-index: 2;
+    }
+    .card-btn {
+      width: 28px; height: 28px;
+      border-radius: 50%;
+      background: #1a1a1a;
+      border: none;
+      color: #555;
+      font-size: 14px;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: all 0.15s;
+    }
+    .card-btn:hover { background: #2a2a2a; color: #fff; }
+    .card-btn.edit-btn:hover { color: #3a3aff; }
+    .card-btn.delete-btn:hover { color: #e24b4a; background: #2a1a1a; }
+
+    /* ─── 滑动删除 ─── */
+    .swipe-container {
+      position: relative;
+      overflow: hidden;
+      border-radius: 16px;
+      margin-bottom: 12px;
+    }
+    .swipe-content {
+      position: relative;
+      z-index: 1;
+      transition: transform 0.25s cubic-bezier(.4,0,.2,1);
+      will-change: transform;
+      touch-action: pan-y;
+    }
+    .swipe-delete-btn {
+      position: absolute;
+      right: 0; top: 0; bottom: 0;
+      width: 60px;
+      background: #e24b4a;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 0 16px 16px 0;
+      z-index: 0;
+      letter-spacing: 1px;
+    }
+    .swipe-delete-btn:active { background: #c4363e; }
+
+    /* ─── 右侧侧边栏 ─── */
+    #sidebar {
+      position: fixed;
+      right: 0; top: 0; bottom: 0;
+      width: 280px;
+      background: #0a0a0a;
+      border-left: 0.5px solid #222;
+      transform: translateX(100%);
+      transition: transform 0.35s cubic-bezier(.4,0,.2,1);
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+    }
+    #sidebar.open { transform: translateX(0); }
+
+    #sidebar-header {
+      padding: 52px 20px 16px;
+      border-bottom: 0.5px solid #222;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    #sidebar-header h2 { font-size: 17px; font-weight: 600; }
+    #sidebar-close {
+      width: 30px; height: 30px;
+      border-radius: 50%;
+      background: #1a1a1a;
+      border: none;
+      color: #fff;
+      font-size: 18px;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+    }
+
+    #sidebar-menu {
+      flex: 1;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .menu-item {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: #111;
+      border: 0.5px solid #222;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      color: #fff;
+      text-decoration: none;
+    }
+    .menu-item:hover, .menu-item:active { background: #1a1a1a; border-color: #333; }
+    .menu-icon {
+      width: 36px; height: 36px;
+      border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+    .menu-icon.blue { background: #1a1a4a; }
+    .menu-icon.green { background: #0a2a1a; }
+    .menu-icon.orange { background: #2a1a0a; }
+    .menu-text .name { font-size: 14px; font-weight: 500; }
+    .menu-text .desc { font-size: 11px; color: #555; margin-top: 2px; }
+
+    /* 打开侧边栏的按钮（右边缘） */
+    #sidebar-toggle {
+      position: fixed;
+      right: 0; top: 50%;
+      transform: translateY(-50%);
+      width: 28px; height: 80px;
+      background: #111;
+      border: 0.5px solid #222;
+      border-right: none;
+      border-radius: 12px 0 0 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      cursor: pointer;
+      z-index: 99;
+      transition: transform 0.35s cubic-bezier(.4,0,.2,1), right 0.35s cubic-bezier(.4,0,.2,1);
+    }
+    #sidebar-toggle.open { right: 280px; }
+    #sidebar-toggle span {
+      display: block;
+      width: 3px; height: 3px;
+      border-radius: 50%;
+      background: #666;
+    }
+
+    /* ─── 创建弹窗 Modal ─── */
+    #modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.7);
+      backdrop-filter: blur(4px);
+      z-index: 200;
+      display: flex;
+      align-items: flex-end;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s;
+    }
+    #modal-overlay.visible { opacity: 1; pointer-events: all; }
+
+    #modal {
+      background: #111;
+      border: 0.5px solid #2a2a2a;
+      border-radius: 24px 24px 0 0;
+      width: 100%;
+      max-height: 92dvh;
+      overflow-y: auto;
+      padding: 0 0 env(safe-area-inset-bottom, 20px);
+      transform: translateY(100%);
+      transition: transform 0.35s cubic-bezier(.4,0,.2,1);
+      -webkit-overflow-scrolling: touch;
+    }
+    #modal-overlay.visible #modal { transform: translateY(0); }
+
+    .modal-handle {
+      width: 36px; height: 4px;
+      background: #333;
+      border-radius: 2px;
+      margin: 12px auto 0;
+    }
+    .modal-header {
+      padding: 16px 20px 12px;
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 0.5px solid #1e1e1e;
+    }
+    .modal-header h3 { font-size: 17px; font-weight: 600; }
+    .modal-cancel {
+      background: none; border: none;
+      color: #666; font-size: 14px; cursor: pointer; padding: 4px 8px;
+    }
+
+    .modal-body { padding: 20px; }
+
+    /* 时间选择 */
+    .section-label {
+      font-size: 11px; color: #555; letter-spacing: 0.5px;
+      text-transform: uppercase; margin-bottom: 10px;
+    }
+
+    .time-picker-wrap {
+      background: #0a0a0a;
+      border: 0.5px solid #222;
+      border-radius: 16px;
+      padding: 12px;
+      margin-bottom: 20px;
+    }
+
+    .time-display {
+      text-align: center;
+      font-size: 56px;
+      font-weight: 200;
+      letter-spacing: -2px;
+      padding: 8px 0;
+      color: #fff;
+    }
+    .time-display span { color: #3a3aff; }
+
+    .time-inputs {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .time-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .time-adj {
+      width: 44px; height: 32px;
+      background: #1a1a1a;
+      border: 0.5px solid #2a2a2a;
+      border-radius: 8px;
+      color: #fff;
+      font-size: 18px;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      user-select: none;
+    }
+    .time-adj:active { background: #2a2a2a; }
+    .time-val {
+      font-size: 32px;
+      font-weight: 300;
+      min-width: 56px;
+      text-align: center;
+    }
+    .time-sep { font-size: 32px; font-weight: 200; color: #444; margin-bottom: 32px; }
+
+    /* 星期选择 */
+    .days-wrap {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 20px;
+      justify-content: space-between;
+    }
+    .day-btn {
+      flex: 1;
+      height: 40px;
+      border-radius: 10px;
+      background: #1a1a1a;
+      border: 0.5px solid #2a2a2a;
+      color: #555;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .day-btn.selected { background: #3a3aff; border-color: #3a3aff; color: #fff; }
+
+    /* 音频上传 */
+    .audio-upload-area {
+      background: #0a0a0a;
+      border: 1.5px dashed #222;
+      border-radius: 16px;
+      padding: 28px 20px;
+      text-align: center;
+      cursor: pointer;
+      margin-bottom: 20px;
+      transition: border-color 0.2s;
+    }
+    .audio-upload-area:hover, .audio-upload-area.drag-over {
+      border-color: #3a3aff;
+    }
+    .audio-upload-area.has-file { border-style: solid; border-color: #00c774; }
+
+    .upload-icon { font-size: 36px; margin-bottom: 10px; }
+    .upload-title { font-size: 15px; font-weight: 500; margin-bottom: 4px; }
+    .upload-hint { font-size: 12px; color: #555; }
+    .upload-filename { font-size: 13px; color: #00c774; margin-top: 8px; word-break: break-all; }
+
+    #file-input { display: none; }
+
+    /* 已上传文件列表 */
+    .audio-list-wrap {
+      margin-bottom: 20px;
+    }
+    .audio-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      background: #0a0a0a;
+      border: 0.5px solid #1e1e1e;
+      border-radius: 12px;
+      margin-bottom: 8px;
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .audio-item:hover { border-color: #333; }
+    .audio-item.selected { border-color: #3a3aff; background: #0a0a1e; }
+    .audio-icon-wrap {
+      width: 36px; height: 36px;
+      border-radius: 8px;
+      background: #1a1a3a;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px; flex-shrink: 0;
+    }
+    .audio-item.selected .audio-icon-wrap { background: #2a2a6a; }
+    .audio-meta { flex: 1; overflow: hidden; }
+    .audio-meta .aname { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .audio-meta .asize { font-size: 11px; color: #555; margin-top: 2px; }
+    .audio-check { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid #333; flex-shrink: 0; }
+    .audio-item.selected .audio-check { background: #3a3aff; border-color: #3a3aff; display: flex; align-items: center; justify-content: center; }
+    .audio-item.selected .audio-check::after { content: '✓'; font-size: 11px; color: #fff; }
+
+    .audio-del-btn {
+      width: 28px; height: 28px;
+      border-radius: 50%;
+      background: #1a1a1a;
+      border: none;
+      color: #555;
+      font-size: 14px;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .audio-del-btn:hover { color: #e24b4a; }
+
+    /* 标签输入 */
+    .input-field {
+      width: 100%;
+      background: #0a0a0a;
+      border: 0.5px solid #222;
+      border-radius: 12px;
+      padding: 14px 16px;
+      color: #fff;
+      font-size: 15px;
+      outline: none;
+      margin-bottom: 20px;
+    }
+    .input-field:focus { border-color: #3a3aff; }
+    .input-field::placeholder { color: #444; }
+
+    /* 保存按钮 */
+    .save-btn {
+      width: 100%;
+      padding: 16px;
+      background: #3a3aff;
+      border: none;
+      border-radius: 16px;
+      color: #fff;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-bottom: 8px;
+      transition: background 0.2s, transform 0.1s;
+    }
+    .save-btn:active { background: #2a2aee; transform: scale(0.98); }
+    .save-btn:disabled { background: #1a1a3a; color: #444; cursor: not-allowed; }
+
+    /* ─── 播放弹窗 ─── */
+    #now-playing-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.82);
+      z-index: 300;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s;
+    }
+    #now-playing-overlay.visible { opacity: 1; pointer-events: all; }
+
+    #now-playing {
+      background: #111;
+      border: 0.5px solid #2a2a2a;
+      border-radius: 28px;
+      padding: 36px 28px 28px;
+      width: calc(100vw - 48px);
+      max-width: 360px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0;
+      transform: scale(0.88);
+      transition: transform 0.3s cubic-bezier(.34,1.56,.64,1);
+    }
+    #now-playing-overlay.visible #now-playing { transform: scale(1); }
+
+    #np-album {
+      width: 120px; height: 120px;
+      border-radius: 24px;
+      background: #1a1a3a;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 52px;
+      margin-bottom: 24px;
+      position: relative;
+      overflow: hidden;
+    }
+    #np-album::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 24px;
+      border: 0.5px solid #3a3aff44;
+    }
+
+    /* 旋转动画 */
+    #np-album.spinning { animation: spin 8s linear infinite; }
+    @keyframes spin { from{transform:rotate(0deg)} to{transform:rotate(360deg)} }
+
+    #np-schedule-name {
+      font-size: 18px; font-weight: 600;
+      text-align: center;
+      margin-bottom: 6px;
+      letter-spacing: -0.3px;
+    }
+    #np-audio-name {
+      font-size: 13px; color: #666;
+      text-align: center;
+      margin-bottom: 20px;
+      max-width: 260px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+
+    /* 进度条 */
+    #np-progress-wrap {
+      width: 100%;
+      margin-bottom: 8px;
+    }
+    #np-progress-bar {
+      width: 100%; height: 4px;
+      background: #1e1e1e;
+      border-radius: 2px;
+      overflow: hidden;
+      margin-bottom: 6px;
+    }
+    #np-progress-fill {
+      height: 100%;
+      background: #3a3aff;
+      border-radius: 2px;
+      width: 0%;
+      transition: width 0.5s linear;
+    }
+    #np-times {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #444;
+    }
+
+    /* 波形动画 */
+    #np-wave {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 32px;
+      margin-bottom: 24px;
+    }
+    .np-wave-bar {
+      width: 4px;
+      background: #3a3aff;
+      border-radius: 2px;
+      animation: npwave 1s ease-in-out infinite;
+    }
+    .np-wave-bar:nth-child(1){height:10px;animation-delay:0s}
+    .np-wave-bar:nth-child(2){height:22px;animation-delay:0.15s}
+    .np-wave-bar:nth-child(3){height:16px;animation-delay:0.3s}
+    .np-wave-bar:nth-child(4){height:28px;animation-delay:0.1s}
+    .np-wave-bar:nth-child(5){height:14px;animation-delay:0.25s}
+    @keyframes npwave { 0%,100%{transform:scaleY(0.35)} 50%{transform:scaleY(1)} }
+
+    #np-stop {
+      width: 100%;
+      padding: 15px;
+      background: #e24b4a18;
+      border: 1px solid #e24b4a55;
+      border-radius: 16px;
+      color: #e24b4a;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      letter-spacing: 0.3px;
+      transition: background 0.15s;
+    }
+    #np-stop:active { background: #e24b4a30; }
+
+    /* ─── 音频元素 ─── */
+    #audio-player { display: none; }
+
+    /* iOS 安全区适配 */
+    @supports(padding-top: env(safe-area-inset-top)) {
+      #topbar { padding-top: calc(env(safe-area-inset-top) + 16px); }
+      #sidebar-header { padding-top: calc(env(safe-area-inset-top) + 16px); }
+    }
+  </style>
+</head>
+<body>
+
+<!-- 主区域 -->
+<div id="main">
+  <div id="topbar">
+    <div>
+      <h1>定时播放</h1>
+      <div class="subtitle" id="clock">--:-- --</div>
+    </div>
+  </div>
+  <div id="schedule-list">
+    <div class="empty-state" id="empty-hint">
+      <div class="empty-icon">🔔</div>
+      <p>还没有定时任务</p>
+      <p style="font-size:12px;color:#444">点击右侧栏目新建定时</p>
+    </div>
+  </div>
+</div>
+
+<!-- 侧边栏切换按钮 -->
+<div id="sidebar-toggle" onclick="toggleSidebar()">
+  <span></span><span></span><span></span>
+</div>
+
+<!-- 右侧侧边栏 -->
+<aside id="sidebar">
+  <div id="sidebar-header">
+    <h2>功能</h2>
+    <button id="sidebar-close" onclick="toggleSidebar()">×</button>
+  </div>
+  <div id="sidebar-menu">
+    <div class="menu-item" onclick="openCreateModal()">
+      <div class="menu-icon blue">➕</div>
+      <div class="menu-text">
+        <div class="name">创建定时</div>
+        <div class="desc">新建一条音频定时播放</div>
+      </div>
+    </div>
+    <div class="menu-item" onclick="openAudioLibrary()">
+      <div class="menu-icon green">🎵</div>
+      <div class="menu-text">
+        <div class="name">音频库</div>
+        <div class="desc">管理已上传的音频文件</div>
+      </div>
+    </div>
+    <div class="menu-item" onclick="toggleAllSchedules()">
+      <div class="menu-icon orange">⏸</div>
+      <div class="menu-text">
+        <div class="name" id="toggle-all-label">暂停全部</div>
+        <div class="desc">一键开启 / 暂停所有定时</div>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<!-- 创建弹窗 -->
+<div id="modal-overlay" onclick="onOverlayClick(event)">
+  <div id="modal">
+    <div class="modal-handle"></div>
+    <div class="modal-header">
+      <h3 id="modal-title">新建定时</h3>
+      <button class="modal-cancel" onclick="closeModal()">取消</button>
+    </div>
+    <div class="modal-body">
+
+      <!-- 名称 -->
+      <div class="section-label">定时名称</div>
+      <input id="schedule-name" class="input-field" type="text" placeholder="例如：晨起闹铃" maxlength="30" />
+
+      <!-- 时间选择 -->
+      <div class="section-label">时间设置</div>
+      <div class="time-picker-wrap">
+        <div class="time-display" id="time-preview">08<span>:</span>00</div>
+        <div class="time-inputs">
+          <div class="time-col">
+            <div class="time-adj" id="hour-up">▲</div>
+            <div class="time-val" id="hour-val">08</div>
+            <div class="time-adj" id="hour-down">▼</div>
+          </div>
+          <div class="time-sep">:</div>
+          <div class="time-col">
+            <div class="time-adj" id="min-up">▲</div>
+            <div class="time-val" id="minute-val">00</div>
+            <div class="time-adj" id="min-down">▼</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 重复星期 -->
+      <div class="section-label">重复</div>
+      <div class="days-wrap" id="days-wrap">
+        <button class="day-btn" data-day="1">一</button>
+        <button class="day-btn" data-day="2">二</button>
+        <button class="day-btn" data-day="3">三</button>
+        <button class="day-btn" data-day="4">四</button>
+        <button class="day-btn" data-day="5">五</button>
+        <button class="day-btn" data-day="6">六</button>
+        <button class="day-btn" data-day="0">日</button>
+      </div>
+
+      <!-- 音频上传 -->
+      <div class="section-label">选择音频</div>
+      <div class="audio-upload-area" id="upload-area" onclick="document.getElementById('file-input').click()">
+        <div class="upload-icon">🎵</div>
+        <div class="upload-title">点击上传音频</div>
+        <div class="upload-hint">支持 MP3、WAV、AAC、OGG、FLAC 格式</div>
+        <div class="upload-filename" id="upload-filename"></div>
+      </div>
+      <input id="file-input" type="file" accept="audio/*" multiple />
+
+      <!-- 已有音频库 -->
+      <div id="audio-library-section" style="display:none">
+        <div class="section-label">或从音频库选择</div>
+        <div class="audio-list-wrap" id="audio-library-list"></div>
+      </div>
+
+      <button class="save-btn" id="save-btn" onclick="saveSchedule()">创建定时</button>
+    </div>
+  </div>
+</div>
+
+<!-- 正在播放弹窗 -->
+<div id="now-playing-overlay">
+  <div id="now-playing">
+    <div id="np-album" class="spinning">🎵</div>
+    <div id="np-schedule-name">--</div>
+    <div id="np-audio-name">--</div>
+    <div id="np-progress-wrap">
+      <div id="np-progress-bar"><div id="np-progress-fill"></div></div>
+      <div id="np-times"><span id="np-cur">00:00</span><span id="np-dur">--:--</span></div>
+    </div>
+    <div id="np-wave">
+      <div class="np-wave-bar"></div>
+      <div class="np-wave-bar"></div>
+      <div class="np-wave-bar"></div>
+      <div class="np-wave-bar"></div>
+      <div class="np-wave-bar"></div>
+    </div>
+    <button id="np-stop" onclick="stopPlayback()">⏹ 停止播放</button>
+  </div>
+</div>
+
+<audio id="audio-player" controls></audio>
+
+<script>
+// ─── 状态 ───
+let schedules = [];
+try {
+  const stored = localStorage.getItem('schedules');
+  schedules = stored ? JSON.parse(stored) : [];
+  if (!Array.isArray(schedules)) schedules = [];
+} catch(e) {
+  console.error('读取定时数据失败:', e);
+  schedules = [];
+}
+
+let audioFiles = [];
+try {
+  const storedAudio = localStorage.getItem('audioMeta');
+  audioFiles = storedAudio ? JSON.parse(storedAudio) : [];
+  if (!Array.isArray(audioFiles)) audioFiles = [];
+} catch(e) {
+  console.error('读取音频数据失败:', e);
+  audioFiles = [];
+}
+let selectedHour = 8, selectedMinute = 0;
+let selectedDays = [];
+let selectedAudioId = null;
+let editingId = null;
+let sidebarOpen = false;
+let playTimer = null;
+let playingScheduleId = null;
+
+// IndexedDB for binary audio data
+let db;
+const DB_NAME = 'AudioSchedulerDB', DB_VER = 1;
+
+function openDB() {
+  return new Promise((res, rej) => {
+    const req = indexedDB.open(DB_NAME, DB_VER);
+    req.onupgradeneeded = e => {
+      const d = e.target.result;
+      if (!d.objectStoreNames.contains('audio')) d.createObjectStore('audio', {keyPath:'id'});
+    };
+    req.onsuccess = e => { db = e.target.result; res(db); };
+    req.onerror = e => rej(e);
+  });
+}
+
+async function storeAudio(id, blob) {
+  await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('audio', 'readwrite');
+    tx.objectStore('audio').put({id, blob});
+    tx.oncomplete = () => res();
+    tx.onerror = e => rej(e);
+  });
+}
+
+async function getAudio(id) {
+  await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('audio', 'readonly');
+    const req = tx.objectStore('audio').get(id);
+    req.onsuccess = e => res(e.target.result ? e.target.result.blob : null);
+    req.onerror = e => rej(e);
+  });
+}
+
+async function deleteAudio(id) {
+  await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('audio', 'readwrite');
+    tx.objectStore('audio').delete(id);
+    tx.oncomplete = () => res();
+    tx.onerror = e => rej(e);
+  });
+}
+
+// ─── 时钟 ───
+function updateClock() {
+  const now = new Date();
+  const h = now.getHours(), m = now.getMinutes();
+  const ampm = h < 12 ? '上午' : '下午';
+  const hh = (h % 12 || 12).toString().padStart(2,'0');
+  const mm = m.toString().padStart(2,'0');
+  document.getElementById('clock').textContent = `${ampm} ${hh}:${mm}`;
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+// ─── 侧边栏 ───
+function toggleSidebar() {
+  sidebarOpen = !sidebarOpen;
+  document.getElementById('sidebar').classList.toggle('open', sidebarOpen);
+  document.getElementById('sidebar-toggle').classList.toggle('open', sidebarOpen);
+  document.getElementById('main').classList.toggle('panel-open', sidebarOpen);
+}
+
+// ─── 时间调节（修复双格跳动：统一用 pointerdown，不再绑 onclick）───
+function adjustTime(type, delta) {
+  if (type === 'hour') {
+    selectedHour = (selectedHour + delta + 24) % 24;
+    document.getElementById('hour-val').textContent = selectedHour.toString().padStart(2,'0');
+  } else {
+    selectedMinute = (selectedMinute + delta + 60) % 60;
+    document.getElementById('minute-val').textContent = selectedMinute.toString().padStart(2,'0');
+  }
+  document.getElementById('time-preview').innerHTML =
+    selectedHour.toString().padStart(2,'0') + '<span>:</span>' + selectedMinute.toString().padStart(2,'0');
+}
+
+let holdTimer = null, holdInterval = null;
+
+function bindTimeAdj(btnId, type, delta) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+
+  function startHold() {
+    adjustTime(type, delta);
+    clearTimeout(holdTimer);
+    clearInterval(holdInterval);
+    holdTimer = setTimeout(() => {
+      holdInterval = setInterval(() => adjustTime(type, delta), 80);
+    }, 400);
+  }
+  function stopHold() {
+    clearTimeout(holdTimer);
+    clearInterval(holdInterval);
+  }
+
+  // 用 pointerdown/pointerup 统一处理鼠标和触摸，避免 touchstart + click 双触发
+  btn.addEventListener('pointerdown', e => {
+    e.preventDefault();   // 阻止后续 click 事件
+    startHold();
+  });
+  btn.addEventListener('pointerup', stopHold);
+  btn.addEventListener('pointercancel', stopHold);
+  btn.addEventListener('pointerleave', stopHold);
+}
+
+bindTimeAdj('hour-up',   'hour',   1);
+bindTimeAdj('hour-down', 'hour',  -1);
+bindTimeAdj('min-up',    'minute', 1);
+bindTimeAdj('min-down',  'minute',-1);
+
+// ─── 星期选择 ───
+document.querySelectorAll('.day-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const day = parseInt(btn.dataset.day);
+    const idx = selectedDays.indexOf(day);
+    if (idx > -1) { selectedDays.splice(idx,1); btn.classList.remove('selected'); }
+    else { selectedDays.push(day); btn.classList.add('selected'); }
+  });
+});
+
+// ─── 文件上传 ───
+const fileInput = document.getElementById('file-input');
+fileInput.addEventListener('change', async (e) => {
+  const files = Array.from(e.target.files);
+  for (const file of files) {
+    await addAudioFile(file);
+  }
+  fileInput.value = '';
+});
+
+// 拖拽上传
+const uploadArea = document.getElementById('upload-area');
+uploadArea.addEventListener('dragover', e => { e.preventDefault(); uploadArea.classList.add('drag-over'); });
+uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('drag-over'));
+uploadArea.addEventListener('drop', async e => {
+  e.preventDefault();
+  uploadArea.classList.remove('drag-over');
+  const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('audio/'));
+  for (const f of files) await addAudioFile(f);
+});
+
+async function addAudioFile(file) {
+  const id = 'audio_' + Date.now() + '_' + Math.random().toString(36).slice(2,6);
+  await storeAudio(id, file);
+  const meta = { id, name: file.name, size: file.size };
+  audioFiles.push(meta);
+  saveAudioMeta();
+  renderAudioLibrary();
+  // 自动选中刚上传的
+  selectAudio(id);
+  document.getElementById('upload-filename').textContent = '已上传：' + file.name;
+  document.getElementById('upload-area').classList.add('has-file');
+  showAudioLibrarySection();
+}
+
+function saveAudioMeta() {
+  localStorage.setItem('audioMeta', JSON.stringify(audioFiles));
+}
+
+function selectAudio(id) {
+  selectedAudioId = id;
+  document.querySelectorAll('.audio-item').forEach(el => {
+    el.classList.toggle('selected', el.dataset.id === id);
+  });
+}
+
+function showAudioLibrarySection() {
+  const sec = document.getElementById('audio-library-section');
+  if (audioFiles.length > 0) sec.style.display = 'block';
+}
+
+function renderAudioLibrary() {
+  const list = document.getElementById('audio-library-list');
+  list.innerHTML = '';
+  audioFiles.forEach(af => {
+    const div = document.createElement('div');
+    div.className = 'audio-item' + (af.id === selectedAudioId ? ' selected' : '');
+    div.dataset.id = af.id;
+    div.innerHTML = `
+      <div class="audio-icon-wrap">🎵</div>
+      <div class="audio-meta">
+        <div class="aname">${af.name}</div>
+        <div class="asize">${formatSize(af.size)}</div>
+      </div>
+      <div class="audio-check"></div>
+      <button class="audio-del-btn" onclick="removeAudioFile('${af.id}', event)">✕</button>
+    `;
+    div.addEventListener('click', (e) => {
+      if (e.target.classList.contains('audio-del-btn')) return;
+      selectAudio(af.id);
+    });
+    list.appendChild(div);
+  });
+  showAudioLibrarySection();
+}
+
+async function removeAudioFile(id, e) {
+  e.stopPropagation();
+  await deleteAudio(id);
+  audioFiles = audioFiles.filter(a => a.id !== id);
+  saveAudioMeta();
+  if (selectedAudioId === id) {
+    selectedAudioId = audioFiles.length > 0 ? audioFiles[0].id : null;
+  }
+  renderAudioLibrary();
+  if (audioFiles.length === 0) {
+    document.getElementById('upload-filename').textContent = '';
+    uploadArea.classList.remove('has-file');
+    document.getElementById('audio-library-section').style.display = 'none';
+  }
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024*1024) return (bytes/1024).toFixed(1) + ' KB';
+  return (bytes/(1024*1024)).toFixed(1) + ' MB';
+}
+
+// ─── Modal ───
+function openCreateModal() {
+  editingId = null;
+  document.getElementById('modal-title').textContent = '新建定时';
+  document.getElementById('save-btn').textContent = '创建定时';
+  document.getElementById('schedule-name').value = '';
+  selectedHour = 8; selectedMinute = 0;
+  document.getElementById('hour-val').textContent = '08';
+  document.getElementById('minute-val').textContent = '00';
+  document.getElementById('time-preview').innerHTML = '08<span>:</span>00';
+  selectedDays = [];
+  document.querySelectorAll('.day-btn').forEach(b => b.classList.remove('selected'));
+  selectedAudioId = audioFiles.length > 0 ? audioFiles[0].id : null;
+  document.getElementById('upload-filename').textContent = '';
+  uploadArea.classList.remove('has-file');
+  renderAudioLibrary();
+
+  const overlay = document.getElementById('modal-overlay');
+  overlay.classList.add('visible');
+  if (sidebarOpen) toggleSidebar();
+}
+
+function openAudioLibrary() {
+  // 直接打开创建弹窗并滚到音频部分
+  openCreateModal();
+  setTimeout(() => {
+    document.getElementById('audio-library-section').scrollIntoView({behavior:'smooth'});
+  }, 400);
+}
+
+function closeModal() {
+  document.getElementById('modal-overlay').classList.remove('visible');
+}
+
+function onOverlayClick(e) {
+  if (e.target === document.getElementById('modal-overlay')) closeModal();
+}
+
+// ─── 创建/编辑定时 ───
+async function saveSchedule() {
+  try {
+    const name = document.getElementById('schedule-name').value.trim() || '定时播放';
+    if (!selectedAudioId) {
+      alert('请先选择或上传一个音频文件');
+      return;
+    }
+    const id = editingId || ('sched_' + Date.now());
+    const sched = { id, name, hour: selectedHour, minute: selectedMinute, days: [...selectedDays], audioId: selectedAudioId, active: true, createdAt: Date.now() };
+    if (editingId) {
+      const idx = schedules.findIndex(s => s.id === editingId);
+      if (idx > -1) schedules[idx] = sched;
+    } else {
+      schedules.push(sched);
+    }
+    // 保存到 localStorage
+    localStorage.setItem('schedules', JSON.stringify(schedules));
+    console.log('保存定时成功:', sched);
+    console.log('当前所有定时:', schedules);
+
+    closeModal();
+
+    // 强制重新渲染
+    renderSchedules();
+    scheduleTimers();
+
+    // 显示成功提示
+    showToast('定时创建成功！');
+  } catch (err) {
+    console.error('保存定时失败:', err);
+    alert('保存失败: ' + err.message);
+  }
+}
+
+// 简单的提示函数
+function showToast(msg) {
+  const toast = document.createElement('div');
+  toast.style.cssText = 'position:fixed;top:80px;left:50%;transform:translateX(-50%);background:#3a3aff;color:#fff;padding:12px 24px;border-radius:24px;font-size:14px;z-index:9999;animation:fadeIn 0.3s';
+  toast.textContent = msg;
+  document.body.appendChild(toast);
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity 0.3s';
+    setTimeout(() => toast.remove(), 300);
+  }, 2000);
+}
+
+// ─── 渲染定时列表 ───
+const DAY_NAMES = ['日','一','二','三','四','五','六'];
+const DAY_ORDER = [1,2,3,4,5,6,0];
+
+function renderSchedules() {
+  const list = document.getElementById('schedule-list');
+  const empty = document.getElementById('empty-hint');
+  list.innerHTML = '';
+  if (schedules.length === 0) {
+    list.appendChild(empty);
+    return;
+  }
+  schedules.sort((a,b) => a.hour*60+a.minute - (b.hour*60+b.minute)).forEach(s => {
+    // 外层滑动容器
+    const container = document.createElement('div');
+    container.className = 'swipe-container';
+    container.dataset.id = s.id;
+
+    // 红色删除按钮（在底层）
+    const delBtn = document.createElement('button');
+    delBtn.className = 'swipe-delete-btn';
+    delBtn.textContent = '删除';
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteSchedule(s.id);
+    });
+
+    // 卡片内容（在上层，可滑动）
+    const card = document.createElement('div');
+    card.className = 'schedule-card swipe-content' + (s.active ? ' active' : '') + (s.id === playingScheduleId ? ' playing' : '');
+    const h = s.hour.toString().padStart(2,'0');
+    const m = s.minute.toString().padStart(2,'0');
+    const af = audioFiles.find(a => a.id === s.audioId);
+    const audioName = af ? af.name : (s.audioId ? '未知音频' : '未选择音频');
+    const repeatText = s.days.length === 0 ? '仅一次' : s.days.length === 7 ? '每天' :
+      s.days.length === 5 && !s.days.includes(0) && !s.days.includes(6) ? '工作日' : '自定义';
+    const dayDots = DAY_ORDER.map(d => `<div class="day-dot${s.days.includes(d)?' on':''}">${DAY_NAMES[d]}</div>`).join('');
+    card.innerHTML = `
+      <div class="card-top">
+        <div>
+          <span class="card-time">${h}:${m}</span>
+        </div>
+        <div class="card-actions">
+          <button class="card-btn edit-btn" onclick="openEditModal('${s.id}')" title="编辑">✎</button>
+        </div>
+        <label class="toggle-switch" onclick="event.stopPropagation()">
+          <input type="checkbox" ${s.active?'checked':''} onchange="toggleSchedule('${s.id}', this.checked)" />
+          <div class="toggle-track"></div>
+          <div class="toggle-thumb"></div>
+        </label>
+      </div>
+      <div class="card-info">
+        <span class="card-name">${s.name}</span>
+        <span class="card-repeat">${repeatText}</span>
+        <div class="playing-badge"><div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div><span style="margin-left:4px;font-size:11px">正在播放</span></div>
+      </div>
+      ${s.days.length > 0 ? `<div class="card-days">${dayDots}</div>` : ''}
+       <div class="card-status"></div>
+    `;
+
+    // 滑动手势
+    let startX = 0, startY = 0, isSwiping = false, isHoriz = null;
+    const SWIPE_THRESHOLD = 50;
+    const MAX_SWIPE = 60;
+
+    card.addEventListener('touchstart', (e) => {
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      isSwiping = true;
+      isHoriz = null;
+      card.style.transition = 'transform 0.25s cubic-bezier(.4,0,.2,1)';
+    }, {passive: false});
+
+    card.addEventListener('touchmove', (e) => {
+      if (!isSwiping) return;
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+      if (isHoriz === null) {
+        if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+          isHoriz = Math.abs(dx) > Math.abs(dy);
+        }
+      }
+      if (!isHoriz) { isSwiping = false; return; }
+      e.preventDefault();
+      // 只允许左滑（dx < 0）
+      let offset = Math.max(-MAX_SWIPE, Math.min(0, dx));
+      card.style.transition = 'none';
+      card.style.transform = `translateX(${offset}px)`;
+    }, {passive: false});
+
+    card.addEventListener('touchend', () => {
+      if (!isSwiping) return;
+      isSwiping = false;
+      const rect = card.style.transform;
+      // 从当前 transform 解析 offset
+      const match = rect.match(/translateX\((-?\d+)px\)/);
+      const offset = match ? parseInt(match[1]) : 0;
+      card.style.transition = 'transform 0.25s cubic-bezier(.4,0,.2,1)';
+      if (offset < -SWIPE_THRESHOLD) {
+        card.style.transform = `translateX(-${MAX_SWIPE}px)`;
+      } else {
+        card.style.transform = 'translateX(0)';
+      }
+    });
+
+    // 点击卡片：若删除按钮已展开则收起，否则打开编辑
+    card.addEventListener('click', (e) => {
+      if (e.target.type === 'checkbox' || e.target.closest('.toggle-switch') || e.target.closest('.card-btn')) return;
+      const match = card.style.transform.match(/translateX\((-?\d+)px\)/);
+      const offset = match ? parseInt(match[1]) : 0;
+      if (offset < -SWIPE_THRESHOLD) {
+        card.style.transition = 'transform 0.25s cubic-bezier(.4,0,.2,1)';
+        card.style.transform = 'translateX(0)';
+      } else {
+        openEditModal(s.id);
+      }
+    });
+
+    container.appendChild(delBtn);
+    container.appendChild(card);
+    list.appendChild(container);
+  });
+}
+
+function deleteSchedule(id) {
+  if (confirm('确定要删除这条定时吗？')) {
+    schedules = schedules.filter(s => s.id !== id);
+    localStorage.setItem('schedules', JSON.stringify(schedules));
+    renderSchedules();
+    scheduleTimers();
+  }
+}
+
+function toggleSchedule(id, active) {
+  const s = schedules.find(s => s.id === id);
+  if (s) {
+    s.active = active;
+    localStorage.setItem('schedules', JSON.stringify(schedules));
+    scheduleTimers();
+    renderSchedules();
+  }
+}
+
+function openEditModal(id) {
+  const s = schedules.find(s => s.id === id);
+  if (!s) return;
+  editingId = id;
+  document.getElementById('modal-title').textContent = '编辑定时';
+  document.getElementById('save-btn').textContent = '保存更改';
+  document.getElementById('schedule-name').value = s.name;
+  selectedHour = s.hour; selectedMinute = s.minute;
+  document.getElementById('hour-val').textContent = s.hour.toString().padStart(2,'0');
+  document.getElementById('minute-val').textContent = s.minute.toString().padStart(2,'0');
+  document.getElementById('time-preview').innerHTML = s.hour.toString().padStart(2,'0') + '<span>:</span>' + s.minute.toString().padStart(2,'0');
+  selectedDays = [...s.days];
+  document.querySelectorAll('.day-btn').forEach(b => {
+    b.classList.toggle('selected', selectedDays.includes(parseInt(b.dataset.day)));
+  });
+  selectedAudioId = s.audioId;
+  renderAudioLibrary();
+  document.getElementById('modal-overlay').classList.add('visible');
+}
+
+// 长按删除
+let longPressTimer = null;
+document.getElementById('schedule-list').addEventListener('touchstart', e => {
+  const card = e.target.closest('.schedule-card');
+  if (!card) return;
+  longPressTimer = setTimeout(() => {
+    const id = card.dataset.id;
+    if (confirm('删除这条定时吗？')) {
+      schedules = schedules.filter(s => s.id !== id);
+      localStorage.setItem('schedules', JSON.stringify(schedules));
+      renderSchedules();
+      scheduleTimers();
+    }
+  }, 600);
+}, {passive: true});
+document.getElementById('schedule-list').addEventListener('touchend', () => clearTimeout(longPressTimer));
+
+// ─── 定时触发逻辑 ───
+let scheduleInterval = null;
+
+function scheduleTimers() {
+  if (scheduleInterval) clearInterval(scheduleInterval);
+  scheduleInterval = setInterval(checkSchedules, 15000);
+  checkSchedules();
+}
+
+async function checkSchedules() {
+  const now = new Date();
+  const h = now.getHours(), m = now.getMinutes(), d = now.getDay();
+  for (const s of schedules) {
+    if (!s.active) continue;
+    if (s.hour !== h || s.minute !== m) continue;
+    if (s.days.length > 0 && !s.days.includes(d)) continue;
+    // 防止同分钟触发两次
+    const lastKey = 'last_' + s.id;
+    const lastFired = localStorage.getItem(lastKey);
+    const nowKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${h}-${m}`;
+    if (lastFired === nowKey) continue;
+    localStorage.setItem(lastKey, nowKey);
+    await playSchedule(s);
+  }
+}
+
+async function playSchedule(s) {
+  const blob = await getAudio(s.audioId);
+  if (!blob) return;
+  const url = URL.createObjectURL(blob);
+  const player = document.getElementById('audio-player');
+  player.src = url;
+  player.play();
+  playingScheduleId = s.id;
+
+  const af = audioFiles.find(a => a.id === s.audioId);
+  document.getElementById('np-schedule-name').textContent = s.name;
+  document.getElementById('np-audio-name').textContent = af ? af.name : '未知音频';
+  document.getElementById('np-cur').textContent = '00:00';
+  document.getElementById('np-dur').textContent = '--:--';
+  document.getElementById('np-progress-fill').style.width = '0%';
+  document.getElementById('np-album').classList.add('spinning');
+  document.getElementById('now-playing-overlay').classList.add('visible');
+
+  player.onloadedmetadata = () => {
+    const dur = Math.floor(player.duration);
+    document.getElementById('np-dur').textContent =
+      Math.floor(dur/60).toString().padStart(2,'0') + ':' + (dur%60).toString().padStart(2,'0');
+  };
+
+  player.ontimeupdate = () => {
+    const t = Math.floor(player.currentTime);
+    const mm = Math.floor(t/60).toString().padStart(2,'0');
+    const ss = (t%60).toString().padStart(2,'0');
+    document.getElementById('np-cur').textContent = `${mm}:${ss}`;
+    if (player.duration) {
+      document.getElementById('np-progress-fill').style.width =
+        (player.currentTime / player.duration * 100).toFixed(1) + '%';
+    }
+  };
+
+  player.onended = () => {
+    playingScheduleId = null;
+    document.getElementById('np-album').classList.remove('spinning');
+    document.getElementById('now-playing-overlay').classList.remove('visible');
+    URL.revokeObjectURL(url);
+    renderSchedules();
+    if (s.days.length === 0) {
+      s.active = false;
+      localStorage.setItem('schedules', JSON.stringify(schedules));
+      renderSchedules();
+    }
+  };
+  renderSchedules();
+
+  if (Notification.permission === 'granted') {
+    new Notification('定时播放', { body: s.name, icon: 'icons/icon-192.png' });
+  }
+}
+
+function stopPlayback() {
+  const player = document.getElementById('audio-player');
+  player.pause();
+  player.currentTime = 0;
+  playingScheduleId = null;
+  document.getElementById('np-album').classList.remove('spinning');
+  document.getElementById('now-playing-overlay').classList.remove('visible');
+  renderSchedules();
+}
+
+// ─── 全部暂停/开启 ───
+function toggleAllSchedules() {
+  const allActive = schedules.every(s => s.active);
+  schedules.forEach(s => s.active = !allActive);
+  localStorage.setItem('schedules', JSON.stringify(schedules));
+  document.getElementById('toggle-all-label').textContent = allActive ? '开启全部' : '暂停全部';
+  renderSchedules();
+  scheduleTimers();
+}
+
+// ─── 通知权限 ───
+if ('Notification' in window && Notification.permission === 'default') {
+  Notification.requestPermission();
+}
+
+// ─── Service Worker ───
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+// ─── 初始化 ───
+// 如果没有定时任务，创建一个示例
+if (schedules.length === 0) {
+  // 创建一个示例定时任务，方便用户看到效果
+  schedules = [{
+    id: 'demo_' + Date.now(),
+    name: '示例定时',
+    hour: 8,
+    minute: 0,
+    days: [1, 2, 3, 4, 5], // 工作日
+    audioId: null, // 示例任务没有关联音频
+    active: true,
+    createdAt: Date.now()
+  }];
+  localStorage.setItem('schedules', JSON.stringify(schedules));
+}
+
+renderSchedules();
+renderAudioLibrary();
+scheduleTimers();
+</script>
+</body>
+</html>
